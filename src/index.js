@@ -358,3 +358,103 @@ export function lintMcpManifest(manifest) {
     issues
   };
 }
+
+/**
+ * Lint a GitHub Actions workflow YAML string for CI/CD security hazards:
+ * - pull_request_target pwn-request (checking out untrusted PR head)
+ * - Unpinned third-party actions (uses: owner/repo@v4 instead of 40-char SHA)
+ * - Passwordless sudo evasion (r/devsecops 1yuas8c)
+ * - Overbroad or missing least-privilege permissions block
+ */
+export function lintGithubWorkflow(yamlText) {
+  const issues = [];
+  let score = 100;
+
+  if (typeof yamlText !== 'string' || yamlText.trim().length === 0) {
+    return {
+      valid: false,
+      score: 0,
+      grade: 'F',
+      metrics: { actions_checked: 0, errors: 1, warnings: 0 },
+      issues: [{ rule: 'gha-empty-workflow', severity: 'error', message: 'GitHub Actions workflow YAML is empty' }]
+    };
+  }
+
+  // 1. pull_request_target + untrusted PR head checkout (pwn-request)
+  const hasPrTarget = /^\s*pull_request_target\b/m.test(yamlText) || /on:\s*\[[^\]]*pull_request_target/m.test(yamlText);
+  const checksOutPrHead = /github\.event\.pull_request\.head\.(sha|ref)/i.test(yamlText);
+  if (hasPrTarget && checksOutPrHead) {
+    issues.push({
+      rule: 'gha-pull-request-target-pwn',
+      severity: 'error',
+      message: 'pull_request_target checks out untrusted PR head code with base repo secrets/write privileges (pwn-request RCE).'
+    });
+    score -= 40;
+  } else if (hasPrTarget) {
+    issues.push({
+      rule: 'gha-pull-request-target-review',
+      severity: 'warning',
+      message: 'Workflow uses pull_request_target; ensure no untrusted PR code is executed or checked out.'
+    });
+    score -= 10;
+  }
+
+  // 2. Unpinned third-party actions (must pin to 40-hex commit SHA)
+  const usesMatches = [...yamlText.matchAll(/uses:\s*([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)?)@([^\s#]+)/g)];
+  for (const m of usesMatches) {
+    const action = m[1];
+    const ref = m[2].trim();
+    if (!/^[a-f0-9]{40}$/i.test(ref)) {
+      issues.push({
+        rule: 'gha-unpinned-action',
+        severity: 'error',
+        action,
+        ref,
+        message: `Action "${action}@${ref}" is not pinned to a 40-char immutable commit SHA (supply-chain tag-hijack risk).`
+      });
+      score -= 15;
+    }
+  }
+
+  // 3. Passwordless sudo usage inside runner steps (r/devsecops 1yuas8c)
+  if (/(^|[;&|]\s*|\s)sudo\s+/m.test(yamlText)) {
+    issues.push({
+      rule: 'gha-passwordless-sudo',
+      severity: 'error',
+      message: 'Workflow invokes passwordless sudo inside runner steps, allowing malicious steps to tamper with or evade in-runner security controls.'
+    });
+    score -= 25;
+  }
+
+  // 4. Permissions hygiene
+  if (/permissions:\s*write-all\b/i.test(yamlText)) {
+    issues.push({
+      rule: 'gha-overbroad-permissions',
+      severity: 'error',
+      message: 'Workflow sets "permissions: write-all"; restrict GITHUB_TOKEN to explicit least-privilege scopes.'
+    });
+    score -= 20;
+  } else if (!/^\s*permissions:/m.test(yamlText)) {
+    issues.push({
+      rule: 'gha-missing-permissions',
+      severity: 'warning',
+      message: 'Workflow omits explicit top-level "permissions:" block (recommend "permissions: read-all" or minimal scopes).'
+    });
+    score -= 10;
+  }
+
+  score = Math.max(0, score);
+  const valid = !issues.some(i => i.severity === 'error');
+
+  return {
+    valid,
+    score,
+    grade: score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : 'F',
+    metrics: {
+      actions_checked: usesMatches.length,
+      errors: issues.filter(i => i.severity === 'error').length,
+      warnings: issues.filter(i => i.severity === 'warning').length
+    },
+    issues
+  };
+}
