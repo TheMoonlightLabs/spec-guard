@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SpecGuard — Dual-Audience API &amp; Agent Contract Linter</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo-mark">SG</div>
+        <div>
+          <h1>SpecGuard</h1>
+          <p>Dual-Audience Linter for <code>OpenAPI 3.x</code>, <code>llms.txt</code> &amp; <code>SKILL.md</code></p>
+        </div>
+      </div>
+      <div class="header-links">
+        <span class="api-pill" id="api-status"><span class="dot"></span> API: Checking...</span>
+        <a href="https://an-kai-specguard.moonlightlabs.workers.dev/openapi.json" target="_blank" rel="noopener" class="nav-link">OpenAPI</a>
+        <a href="https://an-kai-specguard.moonlightlabs.workers.dev/SKILL.md" target="_blank" rel="noopener" class="nav-link">SKILL.md</a>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="editor-pane card">
+        <div class="pane-header">
+          <div class="tabs" role="tablist">
+            <button class="tab active" data-type="openapi">OpenAPI 3.x</button>
+            <button class="tab" data-type="llmstxt">llms.txt</button>
+            <button class="tab" data-type="skillmd">SKILL.md</button>
+          </div>
+          <div class="preset-actions">
+            <button class="btn-sm ghost" id="btn-load-sample">Load Sample</button>
+            <button class="btn-sm ghost" id="btn-load-broken">Load Broken</button>
+          </div>
+        </div>
+
+        <textarea id="spec-input" spellcheck="false" placeholder="Paste your OpenAPI JSON, llms.txt, or SKILL.md here..."></textarea>
+
+        <div class="pane-footer">
+          <span class="hint">Powered by <code>an-kai-specguard.moonlightlabs.workers.dev</code></span>
+          <button class="btn-primary" id="btn-lint">Run SpecGuard Lint</button>
+        </div>
+      </section>
+
+      <section class="results-pane card">
+        <div class="pane-header">
+          <h2>Audit Report</h2>
+          <span class="badge" id="result-type-badge">READY</span>
+        </div>
+
+        <div class="score-hero" id="score-hero">
+          <div class="ring-wrap">
+            <svg viewBox="0 0 120 120" class="ring-svg">
+              <circle cx="60" cy="60" r="50" class="ring-bg" />
+              <circle cx="60" cy="60" r="50" class="ring-fg" id="score-ring" />
+            </svg>
+            <div class="ring-center">
+              <span class="grade" id="score-grade">—</span>
+              <span class="num" id="score-num">0/100</span>
+            </div>
+          </div>
+          <div class="metrics-grid" id="metrics-grid">
+            <div class="metric-box">
+              <span class="m-label">STATUS</span>
+              <span class="m-val" id="m-valid">—</span>
+            </div>
+            <div class="metric-box">
+              <span class="m-label">ERRORS</span>
+              <span class="m-val" id="m-errors">0</span>
+            </div>
+            <div class="metric-box">
+              <span class="m-label">WARNINGS</span>
+              <span class="m-val" id="m-warnings">0</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="issues-section">
+          <h3>Findings &amp; Recommendations</h3>
+          <ul class="issues-list" id="issues-list">
+            <li class="empty-state">Select a contract type and click <strong>Run SpecGuard Lint</strong> to audit.</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
