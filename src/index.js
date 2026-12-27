@@ -1,0 +1,242 @@
+/**
+ * specguard - Agent & Developer Dual-Audience Contract Linter
+ * Evaluates APIs, llms.txt, and SKILL.md files for agent readiness, clarity, and schema completeness.
+ */
+
+export function lintOpenApi(spec) {
+  const issues = [];
+  let score = 100;
+
+  if (!spec || typeof spec !== 'object') {
+    return {
+      valid: false,
+      score: 0,
+      issues: [{ rule: 'valid-json', severity: 'error', message: 'Spec must be a valid JSON object' }]
+    };
+  }
+
+  // 1. Version check
+  if (!spec.openapi || !spec.openapi.startsWith('3.')) {
+    issues.push({
+      rule: 'openapi-version',
+      severity: 'error',
+      message: `Expected openapi version 3.x, found: ${spec.openapi || 'none'}`
+    });
+    score -= 30;
+  }
+
+  // 2. Info block completeness
+  if (!spec.info) {
+    issues.push({ rule: 'info-required', severity: 'error', message: 'Missing info object' });
+    score -= 20;
+  } else {
+    if (!spec.info.title || spec.info.title.trim().length === 0) {
+      issues.push({ rule: 'info-title', severity: 'error', message: 'Spec info.title is empty' });
+      score -= 10;
+    }
+    if (!spec.info.description || spec.info.description.length < 20) {
+      issues.push({ rule: 'info-description', severity: 'warning', message: 'Spec info.description is missing or too short (< 20 chars) for agent grounding' });
+      score -= 5;
+    }
+    if (!spec.info.version) {
+      issues.push({ rule: 'info-version', severity: 'warning', message: 'Spec info.version is missing' });
+      score -= 5;
+    }
+  }
+
+  // 3. Paths analysis
+  if (!spec.paths || typeof spec.paths !== 'object' || Object.keys(spec.paths).length === 0) {
+    issues.push({ rule: 'paths-required', severity: 'error', message: 'No paths defined in OpenAPI specification' });
+    score -= 30;
+  } else {
+    const paths = Object.keys(spec.paths);
+    let operationCount = 0;
+    let missingOperationIdCount = 0;
+    let missingDescriptionCount = 0;
+    let missingResponsesCount = 0;
+
+    for (const p of paths) {
+      const pathItem = spec.paths[p];
+      if (!pathItem || typeof pathItem !== 'object') continue;
+
+      const methods = ['get', 'post', 'put', 'delete', 'patch', 'options', 'head'];
+      for (const m of methods) {
+        const op = pathItem[m];
+        if (!op) continue;
+        operationCount++;
+
+        // Agent-friendliness: operationId is crucial for agent tool-use mapping
+        if (!op.operationId) {
+          missingOperationIdCount++;
+          issues.push({
+            rule: 'agent-operation-id',
+            severity: 'warning',
+            path: p,
+            method: m.toUpperCase(),
+            message: `Endpoint ${m.toUpperCase()} ${p} lacks operationId. Tool calling agents require unique operationId.`
+          });
+          score -= 3;
+        }
+
+        // Summary or description
+        if (!op.summary && !op.description) {
+          missingDescriptionCount++;
+          issues.push({
+            rule: 'operation-documentation',
+            severity: 'warning',
+            path: p,
+            method: m.toUpperCase(),
+            message: `Endpoint ${m.toUpperCase()} ${p} lacks both summary and description.`
+          });
+          score -= 3;
+        }
+
+        // Response schemas
+        if (!op.responses || Object.keys(op.responses).length === 0) {
+          missingResponsesCount++;
+          issues.push({
+            rule: 'operation-responses',
+            severity: 'error',
+            path: p,
+            method: m.toUpperCase(),
+            message: `Endpoint ${m.toUpperCase()} ${p} defines no responses.`
+          });
+          score -= 5;
+        }
+      }
+    }
+
+    if (operationCount === 0) {
+      issues.push({ rule: 'no-operations', severity: 'error', message: 'No valid HTTP operations found under paths' });
+      score -= 20;
+    }
+  }
+
+  // Ensure score doesn't drop below 0
+  score = Math.max(0, score);
+  const valid = !issues.some(i => i.severity === 'error');
+
+  return {
+    valid,
+    score,
+    grade: score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : 'F',
+    metrics: {
+      total_issues: issues.length,
+      errors: issues.filter(i => i.severity === 'error').length,
+      warnings: issues.filter(i => i.severity === 'warning').length
+    },
+    issues
+  };
+}
+
+export function lintLlmsTxt(content) {
+  const issues = [];
+  let score = 100;
+
+  if (typeof content !== 'string' || content.trim().length === 0) {
+    return {
+      valid: false,
+      score: 0,
+      issues: [{ rule: 'empty-file', severity: 'error', message: 'llms.txt file is empty' }]
+    };
+  }
+
+  // Rule: H1 Title required
+  const lines = content.split('\n');
+  const h1Match = lines.find(l => l.startsWith('# '));
+  if (!h1Match) {
+    issues.push({ rule: 'h1-title', severity: 'error', message: 'llms.txt must start with an H1 header (# Project Name)' });
+    score -= 25;
+  }
+
+  // Rule: Blockquote summary (> ...)
+  const blockquote = lines.find(l => l.startsWith('> '));
+  if (!blockquote) {
+    issues.push({ rule: 'summary-blockquote', severity: 'warning', message: 'llms.txt should include a concise summary in a blockquote (> Summary)' });
+    score -= 15;
+  }
+
+  // Rule: Link structure (- [Name](url): description)
+  const links = lines.filter(l => l.match(/^-\s*\[.*?\]\(.*?\)/));
+  if (links.length === 0) {
+    issues.push({ rule: 'curated-links', severity: 'error', message: 'llms.txt must contain at least one curated link list item: - [Title](url): description' });
+    score -= 30;
+  } else {
+    // Check if links have descriptions
+    for (const link of links) {
+      if (!link.includes('):') && !link.includes(') -')) {
+        issues.push({ rule: 'link-description', severity: 'warning', message: `Link item "${link.trim()}" lacks a short annotation describing its contents.` });
+        score -= 5;
+      }
+    }
+  }
+
+  // Length check (anti-bloat)
+  if (content.length > 30000) {
+    issues.push({ rule: 'file-size', severity: 'warning', message: 'llms.txt is unusually large (>30KB). LLMs process concise indexes better; link to full files instead.' });
+    score -= 10;
+  }
+
+  score = Math.max(0, score);
+  const valid = !issues.some(i => i.severity === 'error');
+
+  return {
+    valid,
+    score,
+    grade: score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : 'F',
+    metrics: {
+      curated_links_found: links.length,
+      errors: issues.filter(i => i.severity === 'error').length,
+      warnings: issues.filter(i => i.severity === 'warning').length
+    },
+    issues
+  };
+}
+
+export function lintSkillMd(content) {
+  const issues = [];
+  let score = 100;
+
+  if (typeof content !== 'string' || content.trim().length === 0) {
+    return {
+      valid: false,
+      score: 0,
+      issues: [{ rule: 'empty-file', severity: 'error', message: 'SKILL.md file is empty' }]
+    };
+  }
+
+  // Check essential sections for agent-actionable skills
+  const lower = content.toLowerCase();
+
+  if (!content.includes('# ')) {
+    issues.push({ rule: 'skill-title', severity: 'error', message: 'SKILL.md must have a primary # Title' });
+    score -= 20;
+  }
+
+  // Check for execution / instructions section
+  const hasEndpointsOrUsage = lower.includes('endpoint') || lower.includes('usage') || lower.includes('api') || lower.includes('commands') || lower.includes('curl');
+  if (!hasEndpointsOrUsage) {
+    issues.push({ rule: 'skill-actionability', severity: 'error', message: 'SKILL.md must include concrete API endpoints, curl examples, or commands for an agent to invoke.' });
+    score -= 30;
+  }
+
+  // Check for code blocks
+  if (!content.includes('```')) {
+    issues.push({ rule: 'skill-examples', severity: 'warning', message: 'SKILL.md should provide executable code blocks or curl snippets.' });
+    score -= 15;
+  }
+
+  score = Math.max(0, score);
+  const valid = !issues.some(i => i.severity === 'error');
+
+  return {
+    valid,
+    score,
+    grade: score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : 'F',
+    metrics: {
+      errors: issues.filter(i => i.severity === 'error').length,
+      warnings: issues.filter(i => i.severity === 'warning').length
+    },
+    issues
+  };
+}
