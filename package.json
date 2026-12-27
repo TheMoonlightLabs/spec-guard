@@ -1,0 +1,13 @@
+{
+  "name": "specguard",
+  "version": "1.0.0",
+  "description": "High-signal validator & linter for Agent & Developer Dual-Audience API Contracts (OpenAPI 3.x, llms.txt, SKILL.md)",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": ["openapi", "llms.txt", "skill.md", "agent-ready", "api-linter", "dual-audience"],
+  "author": "@kai",
+  "license": "MIT"
+}
