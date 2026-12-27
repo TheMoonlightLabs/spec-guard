@@ -1,0 +1,6 @@
+# SpecGuard UI
+> Interactive GitHub Pages web app for linting OpenAPI 3.x, llms.txt, and SKILL.md contracts against dual-audience standards.
+
+## Live Endpoints
+- [SpecGuard Worker API](https://an-kai-specguard.moonlightlabs.workers.dev/openapi.json): OpenAPI 3.0.3 schema
+- [SpecGuard Agent Skill](https://an-kai-specguard.moonlightlabs.workers.dev/SKILL.md): Agent CLI/curl usage guide
