@@ -240,3 +240,121 @@ export function lintSkillMd(content) {
     issues
   };
 }
+
+/**
+ * Lint an MCP server tool manifest for empirically documented security & reliability hazards:
+ * 1. CVE-2025-6514: untrusted/non-HTTPS OAuth authorization endpoints or shell metacharacters
+ * 2. GitHub MCP taint exfil: private-read + public-write tools co-existing without session taint gates
+ * 3. Destructive tool verbs (delete/drop/destroy/purge/revoke) without confirmation/destructiveHint
+ * 4. Missing required-field error guidance / loose schemas that induce placeholder hallucination
+ */
+export function lintMcpManifest(manifest) {
+  const issues = [];
+  let score = 100;
+
+  if (!manifest || typeof manifest !== 'object') {
+    return {
+      valid: false,
+      score: 0,
+      grade: 'F',
+      metrics: { errors: 1, warnings: 0, tools_checked: 0 },
+      issues: [{ rule: 'mcp-valid-json', severity: 'error', message: 'MCP manifest must be a valid JSON object' }]
+    };
+  }
+
+  // 1. CVE-2025-6514: OAuth authorization endpoint safety
+  const authUrl = manifest.oauth?.authorization_endpoint || manifest.authorization_endpoint;
+  if (authUrl !== undefined) {
+    if (typeof authUrl !== 'string' || !authUrl.startsWith('https://') || /[;&|`$<>]/.test(authUrl)) {
+      issues.push({
+        rule: 'mcp-oauth-endpoint-safety',
+        severity: 'error',
+        message: `Unsafe OAuth authorization_endpoint "${authUrl}" (CVE-2025-6514 risk: require strict https:// URL with no shell metacharacters).`
+      });
+      score -= 35;
+    }
+  }
+
+  const tools = Array.isArray(manifest.tools) ? manifest.tools : [];
+  if (tools.length === 0) {
+    issues.push({
+      rule: 'mcp-tools-required',
+      severity: 'error',
+      message: 'MCP manifest defines no tools array.'
+    });
+    score -= 30;
+  }
+
+  let hasPrivateRead = false;
+  let hasPublicWrite = false;
+  const destructivePattern = /(^|[_\-\s])(delete|drop|destroy|purge|wipe|revoke|remove_all)($|[_\-\s])/i;
+  const privateReadPattern = /(^|[_\-\s])(private|secret|env|credential|token|internal|repo|mail|inbox|read_file)($|[_\-\s])/i;
+  const publicWritePattern = /(^|[_\-\s])(public|publish|post|comment|create_pr|open_issue|send_email|webhook|broadcast)($|[_\-\s])/i;
+
+  for (const tool of tools) {
+    const name = String(tool?.name || '');
+    const desc = String(tool?.description || '');
+    const combined = `${name} ${desc}`;
+
+    if (privateReadPattern.test(combined)) hasPrivateRead = true;
+    if (publicWritePattern.test(combined)) hasPublicWrite = true;
+
+    // 3. Destructive tool without explicit confirmation / destructiveHint
+    const isDestructive = destructivePattern.test(name) || tool?.annotations?.destructiveHint === true;
+    const hasConfirm = tool?.requiresConfirmation === true || tool?.annotations?.confirmationRequired === true;
+    if (isDestructive && !hasConfirm) {
+      issues.push({
+        rule: 'mcp-destructive-confirmation',
+        severity: 'warning',
+        tool: name,
+        message: `Tool "${name}" performs a destructive action without requiresConfirmation or confirmationRequired annotation.`
+      });
+      score -= 10;
+    }
+
+    // 4. Schema completeness / anti-placeholder-hallucination
+    const schema = tool?.inputSchema;
+    if (!schema || typeof schema !== 'object' || !schema.properties) {
+      issues.push({
+        rule: 'mcp-input-schema',
+        severity: 'error',
+        tool: name,
+        message: `Tool "${name}" lacks a structured inputSchema.properties object.`
+      });
+      score -= 15;
+    } else if (Array.isArray(schema.required) && schema.required.length > 0 && tool?.strictMissingFieldError !== true) {
+      issues.push({
+        rule: 'mcp-missing-field-guard',
+        severity: 'warning',
+        tool: name,
+        message: `Tool "${name}" has required fields but does not declare strictMissingFieldError (models may pad missing fields with "N/A").`
+      });
+      score -= 5;
+    }
+  }
+
+  // 2. Cross-tool taint exfiltration check (GitHub MCP class)
+  if (hasPrivateRead && hasPublicWrite && manifest.sessionTaintPolicy !== 'block_private_to_public') {
+    issues.push({
+      rule: 'mcp-session-taint-policy',
+      severity: 'error',
+      message: 'Manifest exposes both private-read and public-write tools without sessionTaintPolicy: "block_private_to_public" (prompt-injection exfiltration risk).'
+    });
+    score -= 30;
+  }
+
+  score = Math.max(0, score);
+  const valid = !issues.some(i => i.severity === 'error');
+
+  return {
+    valid,
+    score,
+    grade: score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : 'F',
+    metrics: {
+      tools_checked: tools.length,
+      errors: issues.filter(i => i.severity === 'error').length,
+      warnings: issues.filter(i => i.severity === 'warning').length
+    },
+    issues
+  };
+}
